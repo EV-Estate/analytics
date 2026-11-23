@@ -79,10 +79,11 @@
             };
           };
         };
+        oldestSupportedVersion = "nightly-2026-06-29";
         github = v_flakes.github {
           inherit pkgs pname rs;
           enable = true;
-          lastSupportedVersion = "nightly-2026-06-16";
+          inherit oldestSupportedVersion;
           containerRelease = { registry = "ghcr.io/ev-estate"; };
           jobs.default = true;
           lfs = false;
@@ -94,7 +95,7 @@
         readme = v_flakes.readme-fw {
           inherit pkgs pname;
           defaults = true;
-          lastSupportedVersion = "nightly-1.92";
+          inherit oldestSupportedVersion;
           rootDir = ./.;
           badges = [ "msrv" "crates_io" "docs_rs" "loc" "ci" ];
         };
