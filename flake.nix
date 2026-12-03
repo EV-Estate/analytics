@@ -84,7 +84,7 @@
           inherit pkgs pname rs;
           enable = true;
           inherit oldestSupportedVersion;
-          containerRelease = { registry = "ghcr.io/ev-estate"; };
+          containerRelease = { };
           jobs.default = true;
           lfs = false;
           gitignore.extra = ''
@@ -265,13 +265,14 @@
         # 127.0.0.1 bind that fails the k8s probe). This is what makes it correct.
         prodConfig = pkgs.writeText "config.json" (builtins.toJSON (import ./deploy/config.nix));
         containerStd = v_flakes.container.implement {
-          inherit pkgs pname;
+          inherit pkgs;
           containers."" = {
             port = pkgs.lib.toInt port;
             mounts = [ "/data" ];
             sqlite = [ "/data/app.db" ];
             healthPath = "/health";
             criticality = "normal";
+            secretEnv = { ANALYTICS_ADMIN_TOKEN = "required"; GOOGLE_MAPS_KEY = "required"; };
             entrypoint = [ "${bin}/bin/analytics" "--config" "${prodConfig}" ];
             workingDir = "/data";
             imageEnv = [ "HOME=/data" ];
