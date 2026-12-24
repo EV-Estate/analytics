@@ -14,10 +14,13 @@ pub mod panels;
 mod uikit;
 
 // Server-only: `config` pulls v_utils' xdg/io (native-gated) + filesystem
-// `LiveSettings`; `store` is the persistence layer. Neither is linked into the
-// wasm client, which reaches the server purely through `api`.
+// `LiveSettings`; `store` is the persistence layer; `public_api` is the plain-HTTP
+// routes over it. None is linked into the wasm client, which reaches the server
+// purely through `api`.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod config;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod public_api;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod store;
 pub mod translations;

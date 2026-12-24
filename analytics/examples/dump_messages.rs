@@ -5,7 +5,7 @@
 //! into this binary is in the catalogue whether or not it ever renders — which
 //! is why nothing here is rendered.
 //!
-//! `tests/catalogue.rs` is the paired check: it fails if the committed file no
+//! `tests/it/catalogue.rs` is the paired check: it fails if the committed file no
 //! longer matches, which is the only thing that makes this generated file
 //! trustworthy as `resolve_catalogue`'s English source.
 //!

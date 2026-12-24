@@ -1,5 +1,5 @@
 use ev_lib::architecture::{AggregateRoot, Entity, Id, Specification};
-use jiff::Timestamp;
+use jiff::{Timestamp, civil::Date};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -335,6 +335,96 @@ pub struct PropertyFile {
 	pub kind: FileKind,
 	pub filename: String,
 	pub content_type: String,
+}
+
+/// What an anonymous reader may see of a building. A type of its own rather than a view of
+/// `Building`, so a field added there can never leak into a public response.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PublicBuilding {
+	pub slug: String,
+	/// The public name; `Building::name` is the dashboard's.
+	pub name: String,
+	pub developer: Option<String>,
+	pub address: String,
+	/// `None` while the count is not confirmed.
+	pub floors: Option<u32>,
+	pub building_type: Option<String>,
+	pub construction: ConstructionStatus,
+	/// One entry per paragraph.
+	pub description: Vec<String>,
+	/// The day the facts last changed.
+	pub as_of: Date,
+	pub images: Vec<PublicImage>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PublicImage {
+	/// Unique within a building. Hosts key their translations on it.
+	pub id: String,
+	/// Root-relative path.
+	pub src: String,
+	pub kind: ImageKind,
+	pub medium: ImageMedium,
+	pub alt: String,
+	pub caption: String,
+	pub credit: String,
+	pub width: u32,
+	pub height: u32,
+	pub cover: bool,
+}
+
+/// What the picture shows.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, strum::EnumString, strum::IntoStaticStr)]
+#[strum(serialize_all = "snake_case")]
+pub enum ImageKind {
+	Photo,
+	Render,
+	Plan,
+	Interior,
+}
+
+/// How the picture was made. A reader must be able to tell a render from a photo.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, strum::EnumString, strum::IntoStaticStr)]
+#[strum(serialize_all = "snake_case")]
+pub enum ImageMedium {
+	Photo,
+	Render,
+	Ai,
+	Drawing,
+}
+
+/// The share of a fund that one building holds.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Allocation {
+	pub building_slug: String,
+	pub weight: FundWeight,
+	pub as_of: Date,
+}
+
+/// Basis points of a fund: 10000 is the whole fund. An integer, so weights add up exactly.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FundWeight(u32);
+
+impl FundWeight {
+	const WHOLE: u32 = 10_000;
+
+	pub fn parse(bps: u32) -> Result<Self, DomainError> {
+		if bps > Self::WHOLE {
+			return Err(DomainError::Validation(format!("fund weight must not exceed {} basis points, got {bps}", Self::WHOLE)));
+		}
+		Ok(Self(bps))
+	}
+
+	pub fn bps(self) -> u32 {
+		self.0
+	}
+}
+
+/// A decimal fraction with 4 places: `0.2500`.
+impl std::fmt::Display for FundWeight {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		write!(f, "{}.{:04}", self.0.div_euclid(Self::WHOLE), self.0.rem_euclid(Self::WHOLE))
+	}
 }
 
 /// Map / portfolio filter over a building's portfolio relationship. A building holds

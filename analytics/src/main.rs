@@ -147,6 +147,7 @@ fn main() {
 		.route("/api/analytics/embed/building/{id}", get(analytics::api::building_json));
 	let router = Router::new()
 		.merge(api)
+		.merge(analytics::public_api::router(app_state.store.clone()))
 		.nest("/mfe/analytics", bundle.router())
 		.route("/health", get(|| async { "ok" }));
 	#[cfg(debug_assertions)]
