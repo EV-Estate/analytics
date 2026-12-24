@@ -1,4 +1,5 @@
 use std::{
+	collections::HashMap,
 	path::{Path, PathBuf},
 	str::FromStr as _,
 };
@@ -11,7 +12,10 @@ use sqlx::{
 };
 
 use crate::{
-	domain::{Apartment, ApartmentStatus, Building, BuildingId, ConstructionStatus, Developer, FileId, FileKind, GooglePlace, Money, PropertyFile, PropertyState, ResearchUrl},
+	domain::{
+		Allocation, Apartment, ApartmentStatus, Building, BuildingId, ConstructionStatus, Developer, FileId, FileKind, FundWeight, GooglePlace, Money, PropertyFile, PropertyState,
+		PublicBuilding, PublicImage, ResearchUrl,
+	},
 	error::DomainError,
 };
 
@@ -105,6 +109,56 @@ impl SqliteStore {
 			.await
 			.map_err(map_sqlx_error)?;
 		Ok(())
+	}
+
+	/// The public buildings in display order, or just the one with `slug`. The join skips a
+	/// row whose property is missing: developer and construction come from the property.
+	pub async fn public_buildings(&self, slug: Option<&str>) -> Result<Vec<PublicBuilding>, DomainError> {
+		let rows = sqlx::query_as::<_, PublicBuildingRow>(
+			"SELECT b.slug, b.name, b.address, b.floors, b.building_type, b.description, b.as_of, p.doc
+			FROM public_buildings b JOIN properties p ON p.id = b.property_id
+			WHERE ?1 IS NULL OR b.slug = ?1 ORDER BY b.position",
+		)
+		.bind(slug)
+		.fetch_all(&self.pool)
+		.await
+		.map_err(map_sqlx_error)?;
+		let images = sqlx::query_as::<_, PublicImageRow>(
+			"SELECT building_slug, id, src, kind, medium, alt, caption, credit, width, height, cover
+			FROM public_images WHERE ?1 IS NULL OR building_slug = ?1 ORDER BY building_slug, position",
+		)
+		.bind(slug)
+		.fetch_all(&self.pool)
+		.await
+		.map_err(map_sqlx_error)?;
+
+		let mut by_building: HashMap<String, Vec<PublicImage>> = HashMap::new();
+		for row in images {
+			by_building.entry(row.building_slug.clone()).or_default().push(row.try_into()?);
+		}
+		rows.into_iter()
+			.map(|row| {
+				let images = by_building.remove(&row.slug).unwrap_or_default();
+				row.into_public(images)
+			})
+			.collect()
+	}
+
+	/// The buildings behind a fund, in display order. An unknown `service` has none.
+	pub async fn allocations(&self, service: &str) -> Result<Vec<Allocation>, DomainError> {
+		let rows = sqlx::query_as::<_, AllocationRow>(
+			"SELECT a.building_slug, a.weight_bps, a.as_of
+			FROM allocation_buildings a JOIN public_buildings b ON b.slug = a.building_slug
+			WHERE a.service = ? ORDER BY b.position",
+		)
+		.bind(service)
+		.fetch_all(&self.pool)
+		.await
+		.map_err(map_sqlx_error)?;
+		let allocations = rows.into_iter().map(Allocation::try_from).collect::<Result<Vec<_>, _>>()?;
+		// No row can check the sum, and readers multiply money by these weights.
+		FundWeight::parse(allocations.iter().map(|a| a.weight.bps()).sum()).map_err(|e| corrupt_public(&format!("weights of {service}"), e))?;
+		Ok(allocations)
 	}
 }
 
@@ -480,6 +534,91 @@ impl TryFrom<FileRow> for PropertyFile {
 	}
 }
 
+#[derive(FromRow)]
+struct PublicBuildingRow {
+	slug: String,
+	name: String,
+	address: String,
+	floors: Option<u32>,
+	building_type: Option<String>,
+	description: String,
+	as_of: String,
+	/// The `properties.doc` behind this row.
+	doc: String,
+}
+
+impl PublicBuildingRow {
+	fn into_public(self, images: Vec<PublicImage>) -> Result<PublicBuilding, DomainError> {
+		let property = deserialize_building(&self.doc)?;
+		Ok(PublicBuilding {
+			description: serde_json::from_str(&self.description).map_err(|e| corrupt_public(&self.slug, e))?,
+			as_of: self.as_of.parse().map_err(|e| corrupt_public(&self.slug, e))?,
+			slug: self.slug,
+			name: self.name,
+			developer: property.developer,
+			address: self.address,
+			floors: self.floors,
+			building_type: self.building_type,
+			construction: property.construction,
+			images,
+		})
+	}
+}
+
+#[derive(FromRow)]
+struct PublicImageRow {
+	building_slug: String,
+	id: String,
+	src: String,
+	kind: String,
+	medium: String,
+	alt: String,
+	caption: String,
+	credit: String,
+	width: u32,
+	height: u32,
+	cover: bool,
+}
+
+impl TryFrom<PublicImageRow> for PublicImage {
+	type Error = DomainError;
+
+	fn try_from(row: PublicImageRow) -> Result<Self, Self::Error> {
+		let key = format!("{}/{}", row.building_slug, row.id);
+		Ok(Self {
+			kind: row.kind.parse().map_err(|e| corrupt_public(&key, e))?,
+			medium: row.medium.parse().map_err(|e| corrupt_public(&key, e))?,
+			id: row.id,
+			src: row.src,
+			alt: row.alt,
+			caption: row.caption,
+			credit: row.credit,
+			width: row.width,
+			height: row.height,
+			cover: row.cover,
+		})
+	}
+}
+
+#[derive(FromRow)]
+struct AllocationRow {
+	building_slug: String,
+	weight_bps: u32,
+	as_of: String,
+}
+
+impl TryFrom<AllocationRow> for Allocation {
+	type Error = DomainError;
+
+	fn try_from(row: AllocationRow) -> Result<Self, Self::Error> {
+		Ok(Self {
+			weight: FundWeight::parse(row.weight_bps).map_err(|e| corrupt_public(&row.building_slug, e))?,
+			as_of: row.as_of.parse().map_err(|e| corrupt_public(&row.building_slug, e))?,
+			building_slug: row.building_slug,
+		})
+	}
+}
+
 impl Repository for SqliteStore {
 	type Aggregate = Building;
 }
@@ -594,6 +733,11 @@ fn deserialize_building(doc: &str) -> Result<Building, DomainError> {
 /// A persisted row failed domain re-validation: the database holds bad data.
 fn corrupt_row(err: DomainError) -> DomainError {
 	DomainError::Repository(format!("corrupt property row: {err}"))
+}
+
+/// Like `corrupt_row`, for the public tables; `key` names the row.
+fn corrupt_public(key: &str, err: impl std::fmt::Display) -> DomainError {
+	DomainError::Repository(format!("corrupt public row {key}: {err}"))
 }
 
 /// Translate sqlx errors into domain errors. A unique violation is an honest

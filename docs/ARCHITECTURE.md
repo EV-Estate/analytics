@@ -89,7 +89,13 @@ answers (`main.rs`):
 | `/mfe/analytics/seed/*` | the tile's banner images (`?v=` busted) | — |
 | `/api/analytics/*` | the `#[server]` fns (`prefix = "/api/analytics"`, server URL = the bundle's origin) | — |
 | `/api/analytics/embed/building/{id}` | the tile's plain JSON | — |
+| `/api/analytics/public/buildings`, `/api/analytics/public/buildings/{slug}` | the public building pages (`public_api.rs`) | `max-age=300`, `stale-while-revalidate=86400` |
+| `/api/analytics/public/allocations/{service}` | the buildings behind a fund and their weights | same |
 | `/health` | probe | — |
+
+The `public/*` JSON is a frozen contract with the landing and the cabinet. Its text, images and
+weights live in their own tables, filled by migrations and never by `seed`. Developer and
+construction come from the property; a public building without one is skipped.
 
 Invariants:
 - **Every URL a bundle emits derives from its own origin** (`bundle_origin()`, from

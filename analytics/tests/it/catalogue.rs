@@ -11,7 +11,7 @@ use ev_lib::i18n::policy;
 #[test]
 fn the_committed_english_catalogue_matches_the_code() {
 	let linked = ev_lib::i18n::catalogue().unwrap_or_else(|conflicts| panic!("{}", conflicts.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n")));
-	let committed = include_str!("../messages/en/common.json");
+	let committed = include_str!("../../messages/en/common.json");
 
 	// Compared as bytes, not as maps: the committed file is what
 	// `resolve_catalogue` compares every translation against, and what the
